@@ -1,0 +1,11 @@
+# Executables compiles
+main
+*.exe
+*.o
+build/
+
+# Fichier genere par le main (save_table)
+personnes.csv
+
+# Reglages locaux de l'editeur
+.vscode/
