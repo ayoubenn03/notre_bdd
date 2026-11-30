@@ -1,3 +1,4 @@
+#include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -79,6 +80,36 @@ void select_values(const Table *t, const char *colonne, int valeur) {
     }
 }
 
+//supprime les lignes ou colonne == valeur, l'ordre des autres lignes est conserve
+//compactage en une seule passe : O(N x C), quel que soit le nombre de lignes supprimees
+//(une version naive qui decale tout le tableau a chaque suppression serait en O(N^2 x C))
+//renvoie le nombre de lignes supprimees, -1 si la colonne n'existe pas
+int delete_rows(Table *t, const char *colonne, int valeur) {
+
+    int pos = trouver_colonne(t, colonne);
+    if (pos == -1) return -1;
+
+    // deux curseurs : "lecture" parcourt toutes les lignes,
+    // "ecriture" pointe la prochaine place libre pour une ligne conservee
+    int ecriture = 0;
+    for (int lecture = 0; lecture < t->taille; lecture++) {
+        int *ligne = &t->lignes[lecture * t->nb_cols];
+
+        if (ligne[pos] == valeur) continue;   // ligne supprimee : on ne la recopie pas
+
+        // tant que rien n'a ete supprime, lecture == ecriture : pas de copie inutile
+        // sinon ecriture < lecture, les deux lignes ne se chevauchent pas : memcpy suffit
+        if (ecriture != lecture) {
+            memcpy(&t->lignes[ecriture * t->nb_cols], ligne, t->nb_cols * sizeof *ligne);
+        }
+        ecriture++;
+    }
+
+    int supprimees = t->taille - ecriture;
+    t->taille = ecriture;   // les lignes au-dela de taille sont ignorees, la capacite ne change pas
+    return supprimees;
+}
+
 //ecrit la table dans un fichier : O(N x C)
 int save_table(const Table *t, const char *chemin) {
     FILE *f = fopen(chemin, "w");
@@ -154,5 +185,42 @@ int main(void) {
     if (load_table(&copie, "personnes.csv") != 0) printf("Erreur lecture\n");
     select_values(&copie, "age", 20);
     free_table(&copie);
+
+    // tests du delete : verifies par assert, le programme s'arrete si l'un echoue
+    Table d;
+    int donnees_d[5][3] = {{1, 20, 75}, {2, 25, 69}, {3, 20, 13}, {4, 30, 75}, {5, 20, 33}};
+    if (create_table_struct(&d, "personnes", colonnes, 3) != 0) return 1;
+    for (int i = 0; i < 5; i++) {
+        if (insert_row(&d, donnees_d[i]) != 0) {
+            free_table(&d);
+            return 1;
+        }
+    }
+
+    assert(delete_rows(&d, "inconnue", 1) == -1);   // colonne inexistante
+    assert(delete_rows(&d, "age", 99) == 0);        // aucune ligne concernee
+    assert(d.taille == 5);
+
+    assert(delete_rows(&d, "age", 20) == 3);        // lignes 1, 3 et 5 supprimees
+    assert(d.taille == 2);
+    // les lignes restantes sont compactees au debut, dans leur ordre d'origine
+    assert(d.lignes[0 * d.nb_cols + 0] == 2);
+    assert(d.lignes[1 * d.nb_cols + 0] == 4);
+    assert(d.lignes[1 * d.nb_cols + 2] == 75);      // la ligne a ete recopiee en entier
+
+    assert(insert_row(&d, donnees_d[0]) == 0);      // on peut reinserer apres un delete
+    assert(d.taille == 3);
+    assert(d.lignes[2 * d.nb_cols + 0] == 1);
+
+    assert(delete_rows(&d, "ville", 75) == 2);      // supprime les ids 4 et 1
+    assert(d.taille == 1);
+    assert(d.lignes[0] == 2);
+
+    assert(delete_rows(&d, "id", 2) == 1);          // la table devient vide
+    assert(d.taille == 0);
+    assert(delete_rows(&d, "id", 2) == 0);          // delete sur table vide
+
+    printf("delete_rows : tous les tests passent\n");
+    free_table(&d);
     return 0;
 }
